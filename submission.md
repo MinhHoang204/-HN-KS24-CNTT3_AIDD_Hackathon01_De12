@@ -1,8 +1,8 @@
 # PHIẾU NỘP BÀI – HACKATHON 01
 
 - **Mã đề:** 12
-- **Họ và tên:**
-- **Lớp:**
+- **Họ và tên:** Nguyễn Minh Hoàng
+- **Lớp:** K24_CNTT3
 - **Link repository GitHub:**
 - **Hệ điều hành:** (Windows / macOS)
 - **Phiên bản Java, Node.js:**

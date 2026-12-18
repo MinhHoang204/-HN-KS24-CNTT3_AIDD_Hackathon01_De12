@@ -21,6 +21,7 @@ import org.springframework.stereotype.Service;
 public class OrderService {
   public static final int MIN_WEIGHT_KG = 1;
   public static final int MAX_WEIGHT_KG = 20;
+  public static final int FREE_PICKUP_DAYS = 2;
 
   private final LaundryOrderRepository orderRepository;
   private final CustomerRepository customerRepository;
@@ -61,17 +62,46 @@ public class OrderService {
     return customerRepository.findAllByOrderByIdAsc();
   }
 
-  public List<LaundryOrder> listOrders(String statusFilter, String washDateFilter) {
+  public List<LaundryOrder> listOrders(String statusFilter, String serviceTypeFilter, String washDateFilter) {
+    OrderStatus targetStatus = parseOptionalEnum(
+        OrderStatus.class,
+        statusFilter,
+        "status must be RECEIVED, READY, PICKED_UP or CANCELLED");
+    ServiceCode targetServiceCode = parseOptionalEnum(
+        ServiceCode.class,
+        serviceTypeFilter,
+        "serviceType must be WASH_FOLD, DRY_CLEAN or BEDDING");
+    LocalDate targetDate = (washDateFilter != null && !washDateFilter.isEmpty())
+        ? parseStrictDate(washDateFilter, "washDate")
+        : null;
+
     List<LaundryOrder> orders = orderRepository.findAllByOrderByIdAsc();
-    if (statusFilter != null && !statusFilter.isEmpty()) {
-      final OrderStatus targetStatus = OrderStatus.valueOf(statusFilter);
+    if (targetStatus != null) {
       orders = orders.stream().filter(o -> o.getStatus() == targetStatus).toList();
     }
-    if (washDateFilter != null && !washDateFilter.isEmpty()) {
-      final LocalDate targetDate = LocalDate.parse(washDateFilter);
+    if (targetServiceCode != null) {
+      orders = orders.stream().filter(o -> o.getServiceType().getCode() == targetServiceCode).toList();
+    }
+    if (targetDate != null) {
       orders = orders.stream().filter(o -> o.getWashDate().equals(targetDate)).toList();
     }
     return orders;
+  }
+
+  private <E extends Enum<E>> E parseOptionalEnum(Class<E> enumType, String rawValue, String errorMessage) {
+    if (rawValue == null || rawValue.isEmpty()) {
+      return null;
+    }
+    try {
+      return Enum.valueOf(enumType, rawValue);
+    } catch (IllegalArgumentException ex) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, errorMessage);
+    }
+  }
+
+  private LaundryOrder findOrder(Long orderId) {
+    return orderRepository.findById(orderId)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Order not found"));
   }
 
   /** Kilograms already booked for one service type on one wash day. CANCELLED orders do not use machines. */
@@ -120,6 +150,20 @@ public class OrderService {
     order.setWashDate(washDate);
     order.setWashFee(weightKg * serviceType.getPricePerKg());
     order.setStatus(OrderStatus.RECEIVED);
+    return orderRepository.save(order);
+  }
+
+  public LaundryOrder markReady(Long orderId) {
+    LaundryOrder order = findOrder(orderId);
+    if (order.getStatus() != OrderStatus.RECEIVED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only RECEIVED orders can be marked ready");
+    }
+    LocalDate today = getToday();
+    if (order.getWashDate().isAfter(today)) {
+      throw new ApiException(HttpStatus.CONFLICT, "Order cannot be marked ready before its wash date");
+    }
+    order.setStatus(OrderStatus.READY);
+    order.setPickupDeadline(today.plusDays(FREE_PICKUP_DAYS));
     return orderRepository.save(order);
   }
 }

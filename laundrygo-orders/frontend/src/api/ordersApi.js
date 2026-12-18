@@ -26,9 +26,10 @@ export async function fetchCustomers() {
   return parseResponse(await fetch("/api/customers"));
 }
 
-export async function fetchOrders({ status = "", washDate = "" } = {}) {
+export async function fetchOrders({ status = "", serviceType = "", washDate = "" } = {}) {
   const params = new URLSearchParams();
   if (status) params.set("status", status);
+  if (serviceType) params.set("serviceType", serviceType);
   if (washDate) params.set("washDate", washDate);
   const query = params.toString();
   return parseResponse(await fetch(`/api/orders${query ? `?${query}` : ""}`));
@@ -36,4 +37,8 @@ export async function fetchOrders({ status = "", washDate = "" } = {}) {
 
 export async function createOrder(payload) {
   return parseResponse(await postJson("/api/orders", payload));
+}
+
+export async function markOrderReady(orderId) {
+  return parseResponse(await postJson(`/api/orders/${orderId}/ready`, {}));
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { createOrder, fetchCustomers, fetchHealth, fetchOrders, fetchServiceTypes } from "./api/ordersApi";
+import { createOrder, fetchCustomers, fetchHealth, fetchOrders, fetchServiceTypes, markOrderReady } from "./api/ordersApi";
 
 const INITIAL_FORM = {
   customerId: "1",
@@ -23,7 +23,7 @@ export default function App() {
   const [customers, setCustomers] = useState([]);
   const [orders, setOrders] = useState([]);
   const [form, setForm] = useState(INITIAL_FORM);
-  const [filters, setFilters] = useState({ status: "", washDate: "" });
+  const [filters, setFilters] = useState({ status: "", serviceType: "", washDate: "" });
   const [banner, setBanner] = useState(null);
 
   async function refreshList(nextFilters = filters) {
@@ -63,6 +63,19 @@ export default function App() {
     const next = { ...filters, [field]: value };
     setFilters(next);
     refreshList(next);
+  }
+
+  async function handleMarkReady(orderId) {
+    try {
+      const data = await markOrderReady(orderId);
+      setBanner({
+        type: "ok",
+        text: `Đã đánh dấu giặt xong đơn #${orderId} (hạn lấy ${data.order.pickupDeadline})`,
+      });
+      await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
   }
 
   return (
@@ -106,6 +119,12 @@ export default function App() {
               <option key={value} value={value}>{label}</option>
             ))}
           </select>
+          <select value={filters.serviceType} onChange={(e) => changeFilter("serviceType", e.target.value)}>
+            <option value="">Tất cả dịch vụ</option>
+            {serviceTypes.map((service) => (
+              <option key={service.id} value={service.code}>{service.name}</option>
+            ))}
+          </select>
           <label>
             Ngày giặt <input type="date" value={filters.washDate} onChange={(e) => changeFilter("washDate", e.target.value)} />
           </label>
@@ -113,7 +132,7 @@ export default function App() {
         <table>
           <thead>
             <tr>
-              <th>ID</th><th>Khách</th><th>Dịch vụ</th><th>Số kg</th><th>Ngày giặt</th><th>Tiền giặt</th><th>Hạn lấy</th><th>Trạng thái</th>
+              <th>ID</th><th>Khách</th><th>Dịch vụ</th><th>Số kg</th><th>Ngày giặt</th><th>Tiền giặt</th><th>Hạn lấy</th><th>Trạng thái</th><th>Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -127,6 +146,13 @@ export default function App() {
                 <td>{money(order.washFee)}</td>
                 <td>{order.pickupDeadline || ""}</td>
                 <td>{STATUS_LABELS[order.status] || order.status}</td>
+                <td>
+                  {order.status === "RECEIVED" && (
+                    <button type="button" onClick={() => handleMarkReady(order.id)}>
+                      Giặt xong
+                    </button>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
