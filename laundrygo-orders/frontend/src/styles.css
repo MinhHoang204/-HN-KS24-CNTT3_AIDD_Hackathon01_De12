@@ -1,6 +1,6 @@
 body {
   font-family: system-ui, -apple-system, sans-serif;
-  max-width: 1080px;
+  max-width: 1220px;
   margin: 24px auto;
   padding: 0 16px;
   color: #1e293b;
@@ -39,6 +39,8 @@ button {
   font-weight: 600;
 }
 button.secondary { background: #475569; margin-right: 4px; }
+.actions-cell { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.actions-cell button { padding: 6px 8px; font-size: 13px; margin-right: 0; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: left; }
 th { background: #f1f5f9; }

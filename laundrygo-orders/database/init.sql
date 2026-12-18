@@ -36,6 +36,17 @@ CREATE TABLE laundry_orders (
   CONSTRAINT fk_orders_service_type FOREIGN KEY (service_type_id) REFERENCES service_types(id)
 );
 
+CREATE TABLE reschedule_logs (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  order_id BIGINT NOT NULL,
+  old_wash_date DATE NOT NULL,
+  new_wash_date DATE NOT NULL,
+  moved_days INT NOT NULL,
+  fee INT NOT NULL,
+  rescheduled_date DATE NOT NULL,
+  CONSTRAINT fk_reschedule_order FOREIGN KEY (order_id) REFERENCES laundry_orders(id)
+);
+
 -- Default system date (LAUNDRYGO_TODAY): 2026-12-22
 
 INSERT INTO service_types (id, code, name, price_per_kg, daily_capacity_kg) VALUES

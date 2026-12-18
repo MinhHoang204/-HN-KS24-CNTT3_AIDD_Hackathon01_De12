@@ -1,5 +1,14 @@
 import { useEffect, useState } from "react";
-import { createOrder, fetchCustomers, fetchHealth, fetchOrders, fetchServiceTypes, markOrderReady } from "./api/ordersApi";
+import {
+  createOrder,
+  fetchCustomers,
+  fetchHealth,
+  fetchOrderDetail,
+  fetchOrders,
+  fetchServiceTypes,
+  markOrderReady,
+  rescheduleOrder,
+} from "./api/ordersApi";
 
 const INITIAL_FORM = {
   customerId: "1",
@@ -25,6 +34,9 @@ export default function App() {
   const [form, setForm] = useState(INITIAL_FORM);
   const [filters, setFilters] = useState({ status: "", serviceType: "", washDate: "" });
   const [banner, setBanner] = useState(null);
+  const [rescheduleTarget, setRescheduleTarget] = useState(null);
+  const [newWashDate, setNewWashDate] = useState("");
+  const [historyPanel, setHistoryPanel] = useState(null);
 
   async function refreshList(nextFilters = filters) {
     try {
@@ -73,6 +85,37 @@ export default function App() {
         text: `Đã đánh dấu giặt xong đơn #${orderId} (hạn lấy ${data.order.pickupDeadline})`,
       });
       await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  function openReschedule(order) {
+    setRescheduleTarget(order);
+    setNewWashDate(order.washDate);
+  }
+
+  async function handleRescheduleSubmit(event) {
+    event.preventDefault();
+    if (!rescheduleTarget) return;
+    try {
+      const data = await rescheduleOrder(rescheduleTarget.id, newWashDate);
+      setBanner({
+        type: "ok",
+        text: `Đã dời lịch đơn #${rescheduleTarget.id} sang ${data.order.washDate} (phí ${money(data.fee)})`,
+      });
+      setHistoryPanel({ order: data.order, history: data.history });
+      setRescheduleTarget(null);
+      await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function handleOpenHistory(orderId) {
+    try {
+      const data = await fetchOrderDetail(orderId);
+      setHistoryPanel({ order: data.order, history: data.history });
     } catch (err) {
       setBanner({ type: "err", text: err.message });
     }
@@ -132,7 +175,7 @@ export default function App() {
         <table>
           <thead>
             <tr>
-              <th>ID</th><th>Khách</th><th>Dịch vụ</th><th>Số kg</th><th>Ngày giặt</th><th>Tiền giặt</th><th>Hạn lấy</th><th>Trạng thái</th><th>Thao tác</th>
+              <th>ID</th><th>Khách</th><th>Dịch vụ</th><th>Số kg</th><th>Ngày giặt</th><th>Tiền giặt</th><th>Dời lịch</th><th>Hạn lấy</th><th>Trạng thái</th><th>Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -144,20 +187,76 @@ export default function App() {
                 <td>{order.weightKg}</td>
                 <td>{order.washDate}</td>
                 <td>{money(order.washFee)}</td>
+                <td>{order.rescheduleCount > 0 ? `${order.rescheduleCount} lần (${money(order.rescheduleFee)})` : "0"}</td>
                 <td>{order.pickupDeadline || ""}</td>
                 <td>{STATUS_LABELS[order.status] || order.status}</td>
-                <td>
+                <td className="actions-cell">
                   {order.status === "RECEIVED" && (
-                    <button type="button" onClick={() => handleMarkReady(order.id)}>
-                      Giặt xong
-                    </button>
+                    <>
+                      <button type="button" onClick={() => handleMarkReady(order.id)}>
+                        Giặt xong
+                      </button>
+                      <button type="button" className="secondary" onClick={() => openReschedule(order)}>
+                        Dời lịch
+                      </button>
+                    </>
                   )}
+                  <button type="button" className="secondary" onClick={() => handleOpenHistory(order.id)}>
+                    Lịch sử
+                  </button>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+
+      {rescheduleTarget && (
+        <div className="card">
+          <h3>Dời lịch đơn #{rescheduleTarget.id} (Ngày giặt hiện tại: {rescheduleTarget.washDate})</h3>
+          <form className="filter-row" onSubmit={handleRescheduleSubmit}>
+            <label>
+              Ngày giặt mới <input type="date" value={newWashDate} onChange={(e) => setNewWashDate(e.target.value)} />
+            </label>
+            <button type="submit">Xác nhận dời lịch</button>
+            <button type="button" className="secondary" onClick={() => setRescheduleTarget(null)}>Đóng</button>
+          </form>
+        </div>
+      )}
+
+      {historyPanel && (
+        <div className="card">
+          <div className="filter-row" style={{ justifyContent: "space-between", alignItems: "center" }}>
+            <h3 style={{ margin: 0 }}>
+              Lịch sử dời lịch đơn #{historyPanel.order.id} (Số lần: {historyPanel.order.rescheduleCount}, Tổng phí: {money(historyPanel.order.rescheduleFee)})
+            </h3>
+            <button type="button" className="secondary" onClick={() => setHistoryPanel(null)}>Đóng</button>
+          </div>
+          {historyPanel.history.length === 0 ? (
+            <p className="meta">Chưa có bản ghi dời lịch chi tiết trong CSDL cho đơn này.</p>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>ID</th><th>Ngày cũ</th><th>Ngày mới</th><th>Số ngày dời</th><th>Phí</th><th>Ngày dời</th>
+                </tr>
+              </thead>
+              <tbody>
+                {historyPanel.history.map((item) => (
+                  <tr key={item.id}>
+                    <td>{item.id}</td>
+                    <td>{item.oldWashDate}</td>
+                    <td>{item.newWashDate}</td>
+                    <td>{item.movedDays}</td>
+                    <td>{money(item.fee)}</td>
+                    <td>{item.rescheduledDate}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
     </div>
   );
 }
