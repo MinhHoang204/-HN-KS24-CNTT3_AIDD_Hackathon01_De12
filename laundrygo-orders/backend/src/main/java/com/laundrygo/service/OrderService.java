@@ -1,10 +1,13 @@
 package com.laundrygo.service;
 
 import com.laundrygo.dto.CreateOrderRequest;
+import com.laundrygo.dto.CustomerReportRow;
+import com.laundrygo.dto.PickupOrderRequest;
 import com.laundrygo.exception.ApiException;
 import com.laundrygo.model.Customer;
 import com.laundrygo.model.LaundryOrder;
 import com.laundrygo.model.OrderStatus;
+import com.laundrygo.model.PaymentMethod;
 import com.laundrygo.model.RescheduleLog;
 import com.laundrygo.model.ServiceCode;
 import com.laundrygo.model.ServiceType;
@@ -17,6 +20,7 @@ import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -32,6 +36,7 @@ public class OrderService {
   public static final int LOW_FEE_DAYS = 1;
   public static final int LOW_DAILY_HOLDING_FEE = 6000;
   public static final int HIGH_DAILY_HOLDING_FEE = 9000;
+  public static final int POINTS_VND_STEP = 10000;
 
   private final LaundryOrderRepository orderRepository;
   private final CustomerRepository customerRepository;
@@ -237,5 +242,135 @@ public class OrderService {
 
     List<RescheduleLog> history = rescheduleLogRepository.findByOrderIdOrderByIdAsc(orderId);
     return Map.of("order", saved, "fee", fee, "history", history);
+  }
+
+  @Transactional
+  public Map<String, Object> pickupOrder(Long orderId, PickupOrderRequest request) {
+    LaundryOrder order = findOrder(orderId);
+    if (order.getStatus() != OrderStatus.READY) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only READY orders can be picked up");
+    }
+    PaymentMethod paymentMethod = parseRequiredPaymentMethod(request);
+    boolean isPartialLoss = request != null && Boolean.TRUE.equals(request.getPartialLoss());
+    int lostWeightKg = validatePartialLossWeight(order, isPartialLoss, request != null ? request.getLostWeightKg() : null);
+
+    LocalDate today = getToday();
+    long lateDays = 0;
+    if (order.getPickupDeadline() != null && today.isAfter(order.getPickupDeadline())) {
+      lateDays = ChronoUnit.DAYS.between(order.getPickupDeadline(), today);
+    }
+
+    int storageFee;
+    int compensationAmount = 0;
+    int pointsEarned;
+    if (isPartialLoss) {
+      storageFee = 0;
+      int lostWashFee = lostWeightKg * order.getServiceType().getPricePerKg();
+      compensationAmount = Math.min(order.getWashFee(), lostWashFee + (lostWashFee / 2));
+      int remainingWashFee = order.getWashFee() - lostWashFee;
+      pointsEarned = (lateDays == 0) ? (remainingWashFee / POINTS_VND_STEP) : 0;
+    } else {
+      storageFee = Math.min(calculateHoldingFee((int) lateDays), order.getWashFee());
+      pointsEarned = (lateDays == 0) ? (order.getWashFee() / POINTS_VND_STEP) : 0;
+    }
+
+    order.setStatus(OrderStatus.PICKED_UP);
+    order.setPickedUpDate(today);
+    order.setPaymentMethod(paymentMethod);
+    order.setStorageFee(storageFee);
+    order.setPointsEarned(pointsEarned);
+    order.setPartialLoss(isPartialLoss);
+    order.setLostWeightKg(lostWeightKg);
+    order.setCompensationAmount(compensationAmount);
+
+    Customer customer = order.getCustomer();
+    customer.setPoints(customer.getPoints() + pointsEarned);
+    customerRepository.save(customer);
+
+    LaundryOrder saved = orderRepository.save(order);
+    return Map.of("order", saved, "customerPoints", customer.getPoints());
+  }
+
+  private PaymentMethod parseRequiredPaymentMethod(PickupOrderRequest request) {
+    String raw = request != null ? request.getPaymentMethod() : null;
+    if (raw == null || raw.isEmpty()) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "paymentMethod must be CASH or CARD");
+    }
+    try {
+      return PaymentMethod.valueOf(raw);
+    } catch (IllegalArgumentException ex) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "paymentMethod must be CASH or CARD");
+    }
+  }
+
+  private int validatePartialLossWeight(LaundryOrder order, boolean isPartialLoss, Integer rawLostWeightKg) {
+    if (!isPartialLoss) {
+      if (rawLostWeightKg != null && rawLostWeightKg > 0) {
+        throw new ApiException(HttpStatus.BAD_REQUEST, "lostWeightKg requires partialLoss=true");
+      }
+      return 0;
+    }
+    if (rawLostWeightKg == null || rawLostWeightKg < 1 || rawLostWeightKg >= order.getWeightKg()) {
+      throw new ApiException(
+          HttpStatus.BAD_REQUEST,
+          "lostWeightKg must be a whole number from 1 to less than order weightKg");
+    }
+    return rawLostWeightKg;
+  }
+
+  public List<CustomerReportRow> getCustomerReport(String rawFrom, String rawTo) {
+    LocalDate from = parseStrictDate(rawFrom, "from");
+    LocalDate to = parseStrictDate(rawTo, "to");
+    if (from.isAfter(to)) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "from must not be after to");
+    }
+
+    List<LaundryOrder> pickedOrders = orderRepository.findAllByOrderByIdAsc().stream()
+        .filter(o -> o.getStatus() == OrderStatus.PICKED_UP)
+        .filter(o -> o.getPickedUpDate() != null
+            && !o.getPickedUpDate().isBefore(from)
+            && !o.getPickedUpDate().isAfter(to))
+        .toList();
+
+    Map<Long, CustomerReportAccumulator> grouped = new TreeMap<>();
+    for (LaundryOrder order : pickedOrders) {
+      Customer customer = order.getCustomer();
+      CustomerReportAccumulator acc = grouped.computeIfAbsent(
+          customer.getId(),
+          id -> new CustomerReportAccumulator(customer.getId(), customer.getName()));
+      boolean isLate = order.getPickupDeadline() != null
+          && order.getPickedUpDate().isAfter(order.getPickupDeadline());
+      int orderTotal = order.getWashFee()
+          + order.getRescheduleFee()
+          + order.getStorageFee()
+          - order.getCompensationAmount();
+      acc.addOrder(isLate, orderTotal);
+    }
+    return grouped.values().stream().map(CustomerReportAccumulator::toRow).toList();
+  }
+
+  private static final class CustomerReportAccumulator {
+    private final Long customerId;
+    private final String customerName;
+    private int orderCount = 0;
+    private int lateOrderCount = 0;
+    private int totalAmount = 0;
+
+    private CustomerReportAccumulator(Long customerId, String customerName) {
+      this.customerId = customerId;
+      this.customerName = customerName;
+    }
+
+    private void addOrder(boolean isLate, int orderTotal) {
+      this.orderCount += 1;
+      if (isLate) {
+        this.lateOrderCount += 1;
+      }
+      this.totalAmount += orderTotal;
+    }
+
+    private CustomerReportRow toRow() {
+      return new CustomerReportRow(customerId, customerName, orderCount, lateOrderCount, totalAmount);
+    }
   }
 }

@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import {
   createOrder,
+  fetchCustomerReport,
   fetchCustomers,
   fetchHealth,
   fetchOrderDetail,
   fetchOrders,
   fetchServiceTypes,
   markOrderReady,
+  pickupOrder,
   rescheduleOrder,
 } from "./api/ordersApi";
 
@@ -37,12 +39,21 @@ export default function App() {
   const [rescheduleTarget, setRescheduleTarget] = useState(null);
   const [newWashDate, setNewWashDate] = useState("");
   const [historyPanel, setHistoryPanel] = useState(null);
+  const [pickupTarget, setPickupTarget] = useState(null);
+  const [pickupForm, setPickupForm] = useState({ paymentMethod: "CASH", partialLoss: false, lostWeightKg: "1" });
+  const [reportRange, setReportRange] = useState({ from: "2026-12-10", to: "2026-12-21" });
+  const [reportRows, setReportRows] = useState(null);
 
   async function refreshList(nextFilters = filters) {
     try {
-      const [healthData, ordersData] = await Promise.all([fetchHealth(), fetchOrders(nextFilters)]);
+      const [healthData, ordersData, customerData] = await Promise.all([
+        fetchHealth(),
+        fetchOrders(nextFilters),
+        fetchCustomers(),
+      ]);
       setToday(healthData.today);
       setOrders(ordersData.orders);
+      setCustomers(customerData.customers);
     } catch (err) {
       setBanner({ type: "err", text: err.message });
     }
@@ -121,6 +132,46 @@ export default function App() {
     }
   }
 
+  function openPickup(order) {
+    setPickupTarget(order);
+    setPickupForm({ paymentMethod: "CASH", partialLoss: false, lostWeightKg: "1" });
+  }
+
+  async function handlePickupSubmit(event) {
+    event.preventDefault();
+    if (!pickupTarget) return;
+    try {
+      const payload = {
+        paymentMethod: pickupForm.paymentMethod,
+        partialLoss: pickupForm.partialLoss,
+        ...(pickupForm.partialLoss ? { lostWeightKg: Number(pickupForm.lostWeightKg) } : {}),
+      };
+      const data = await pickupOrder(pickupTarget.id, payload);
+      const compText = data.order.compensationAmount > 0
+        ? `, bồi thường ${money(data.order.compensationAmount)}`
+        : "";
+      setBanner({
+        type: "ok",
+        text: `Đã giao đơn #${pickupTarget.id} (${data.order.paymentMethod}), phí lưu kho ${money(data.order.storageFee)}${compText}, +${data.order.pointsEarned} điểm (tổng điểm KH: ${data.customerPoints})`,
+      });
+      setPickupTarget(null);
+      await refreshList();
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
+  async function handleRunReport(event) {
+    event.preventDefault();
+    try {
+      const data = await fetchCustomerReport(reportRange.from, reportRange.to);
+      setReportRows(data.rows);
+      setBanner(null);
+    } catch (err) {
+      setBanner({ type: "err", text: err.message });
+    }
+  }
+
   return (
     <div>
       <h1>LaundryGo</h1>
@@ -133,7 +184,9 @@ export default function App() {
         <form className="form-grid" onSubmit={handleCreate}>
           <select value={form.customerId} onChange={(e) => setForm({ ...form, customerId: e.target.value })}>
             {customers.map((customer) => (
-              <option key={customer.id} value={customer.id}>{customer.name}</option>
+              <option key={customer.id} value={customer.id}>
+                {customer.name} ({customer.points} điểm)
+              </option>
             ))}
           </select>
           <select value={form.serviceType} onChange={(e) => setForm({ ...form, serviceType: e.target.value })}>
@@ -175,7 +228,7 @@ export default function App() {
         <table>
           <thead>
             <tr>
-              <th>ID</th><th>Khách</th><th>Dịch vụ</th><th>Số kg</th><th>Ngày giặt</th><th>Tiền giặt</th><th>Dời lịch</th><th>Hạn lấy</th><th>Trạng thái</th><th>Thao tác</th>
+              <th>ID</th><th>Khách</th><th>Dịch vụ</th><th>Số kg</th><th>Ngày giặt</th><th>Tiền giặt</th><th>Dời lịch</th><th>Hạn lấy</th><th>Lưu kho</th><th>Thanh toán</th><th>Điểm</th><th>Trạng thái</th><th>Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -186,10 +239,25 @@ export default function App() {
                 <td>{order.serviceType?.name}</td>
                 <td>{order.weightKg}</td>
                 <td>{order.washDate}</td>
-                <td>{money(order.washFee)}</td>
+                <td>
+                  {money(order.washFee)}
+                  {order.compensationAmount > 0 && (
+                    <div className="meta" style={{ marginBottom: 0 }}>
+                      Thất lạc {order.lostWeightKg} kg (-{money(order.compensationAmount)})
+                    </div>
+                  )}
+                </td>
                 <td>{order.rescheduleCount > 0 ? `${order.rescheduleCount} lần (${money(order.rescheduleFee)})` : "0"}</td>
                 <td>{order.pickupDeadline || ""}</td>
-                <td>{STATUS_LABELS[order.status] || order.status}</td>
+                <td>{money(order.storageFee)}</td>
+                <td>{order.paymentMethod || ""}</td>
+                <td>{order.pointsEarned}</td>
+                <td>
+                  {STATUS_LABELS[order.status] || order.status}
+                  {order.pickedUpDate && (
+                    <div className="meta" style={{ marginBottom: 0 }}>{order.pickedUpDate}</div>
+                  )}
+                </td>
                 <td className="actions-cell">
                   {order.status === "RECEIVED" && (
                     <>
@@ -201,6 +269,11 @@ export default function App() {
                       </button>
                     </>
                   )}
+                  {order.status === "READY" && (
+                    <button type="button" onClick={() => openPickup(order)}>
+                      Lấy đồ
+                    </button>
+                  )}
                   <button type="button" className="secondary" onClick={() => handleOpenHistory(order.id)}>
                     Lịch sử
                   </button>
@@ -210,6 +283,46 @@ export default function App() {
           </tbody>
         </table>
       </div>
+
+      {pickupTarget && (
+        <div className="card">
+          <h3>Lấy đồ đơn #{pickupTarget.id} — {pickupTarget.customer?.name} ({pickupTarget.weightKg} kg, tiền giặt {money(pickupTarget.washFee)})</h3>
+          <form className="filter-row" style={{ flexWrap: "wrap", alignItems: "center" }} onSubmit={handlePickupSubmit}>
+            <label>
+              Thanh toán{" "}
+              <select
+                value={pickupForm.paymentMethod}
+                onChange={(e) => setPickupForm({ ...pickupForm, paymentMethod: e.target.value })}
+              >
+                <option value="CASH">Tiền mặt (CASH)</option>
+                <option value="CARD">Thẻ (CARD)</option>
+              </select>
+            </label>
+            <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+              <input
+                type="checkbox"
+                checked={pickupForm.partialLoss}
+                onChange={(e) => setPickupForm({ ...pickupForm, partialLoss: e.target.checked })}
+              />
+              Thất lạc một phần
+            </label>
+            {pickupForm.partialLoss && (
+              <label>
+                Số kg thất lạc{" "}
+                <input
+                  type="number"
+                  min="1"
+                  max={Math.max(1, pickupTarget.weightKg - 1)}
+                  value={pickupForm.lostWeightKg}
+                  onChange={(e) => setPickupForm({ ...pickupForm, lostWeightKg: e.target.value })}
+                />
+              </label>
+            )}
+            <button type="submit">Xác nhận lấy đồ</button>
+            <button type="button" className="secondary" onClick={() => setPickupTarget(null)}>Đóng</button>
+          </form>
+        </div>
+      )}
 
       {rescheduleTarget && (
         <div className="card">
@@ -257,6 +370,53 @@ export default function App() {
           )}
         </div>
       )}
+
+      <div className="card">
+        <h3>Báo cáo theo khách (theo ngày lấy đồ)</h3>
+        <form className="filter-row" onSubmit={handleRunReport}>
+          <label>
+            Từ ngày{" "}
+            <input
+              type="date"
+              value={reportRange.from}
+              onChange={(e) => setReportRange({ ...reportRange, from: e.target.value })}
+            />
+          </label>
+          <label>
+            Đến ngày{" "}
+            <input
+              type="date"
+              value={reportRange.to}
+              onChange={(e) => setReportRange({ ...reportRange, to: e.target.value })}
+            />
+          </label>
+          <button type="submit">Xem báo cáo</button>
+        </form>
+        {reportRows && (
+          reportRows.length === 0 ? (
+            <p className="meta">Không có khách nào lấy đồ trong khoảng ngày này.</p>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>Mã KH</th><th>Khách hàng</th><th>Số đơn đã lấy</th><th>Số đơn lấy trễ</th><th>Tổng tiền</th>
+                </tr>
+              </thead>
+              <tbody>
+                {reportRows.map((row) => (
+                  <tr key={row.customerId}>
+                    <td>{row.customerId}</td>
+                    <td>{row.customerName}</td>
+                    <td>{row.orderCount}</td>
+                    <td>{row.lateOrderCount}</td>
+                    <td>{money(row.totalAmount)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )
+        )}
+      </div>
     </div>
   );
 }

@@ -32,6 +32,10 @@ CREATE TABLE laundry_orders (
   storage_fee INT NOT NULL DEFAULT 0,
   points_earned INT NOT NULL DEFAULT 0,
   picked_up_date DATE NULL,
+  payment_method VARCHAR(20) NULL,
+  partial_loss BOOLEAN NOT NULL DEFAULT FALSE,
+  lost_weight_kg INT NOT NULL DEFAULT 0,
+  compensation_amount INT NOT NULL DEFAULT 0,
   CONSTRAINT fk_orders_customer FOREIGN KEY (customer_id) REFERENCES customers(id),
   CONSTRAINT fk_orders_service_type FOREIGN KEY (service_type_id) REFERENCES service_types(id)
 );

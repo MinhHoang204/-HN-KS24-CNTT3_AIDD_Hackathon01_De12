@@ -49,6 +49,19 @@ public class LaundryOrder {
   @Column(name = "picked_up_date")
   private LocalDate pickedUpDate;
 
+  @Enumerated(EnumType.STRING)
+  @Column(name = "payment_method", length = 20)
+  private PaymentMethod paymentMethod;
+
+  @Column(name = "partial_loss", nullable = false, columnDefinition = "BOOLEAN NOT NULL DEFAULT FALSE")
+  private boolean partialLoss = false;
+
+  @Column(name = "lost_weight_kg", nullable = false, columnDefinition = "INT NOT NULL DEFAULT 0")
+  private int lostWeightKg = 0;
+
+  @Column(name = "compensation_amount", nullable = false, columnDefinition = "INT NOT NULL DEFAULT 0")
+  private int compensationAmount = 0;
+
 
   public Long getId() { return id; }
   public void setId(Long id) { this.id = id; }
@@ -88,4 +101,16 @@ public class LaundryOrder {
 
   public LocalDate getPickedUpDate() { return pickedUpDate; }
   public void setPickedUpDate(LocalDate pickedUpDate) { this.pickedUpDate = pickedUpDate; }
+
+  public PaymentMethod getPaymentMethod() { return paymentMethod; }
+  public void setPaymentMethod(PaymentMethod paymentMethod) { this.paymentMethod = paymentMethod; }
+
+  public boolean isPartialLoss() { return partialLoss; }
+  public void setPartialLoss(boolean partialLoss) { this.partialLoss = partialLoss; }
+
+  public int getLostWeightKg() { return lostWeightKg; }
+  public void setLostWeightKg(int lostWeightKg) { this.lostWeightKg = lostWeightKg; }
+
+  public int getCompensationAmount() { return compensationAmount; }
+  public void setCompensationAmount(int compensationAmount) { this.compensationAmount = compensationAmount; }
 }
