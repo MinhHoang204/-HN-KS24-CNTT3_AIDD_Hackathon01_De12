@@ -1,9 +1,9 @@
 # PHIẾU NỘP BÀI – HACKATHON 01
 
 - **Mã đề:** 12
-- **Họ và tên:** (Điền họ và tên của bạn trước khi nộp)
-- **Lớp:** (Điền lớp của bạn trước khi nộp)
-- **Link repository GitHub:** (Điền link repo GitHub sau khi push)
+- **Họ và tên:** Nguyễn Minh Hoàng
+- **Lớp:** K24_CNTT3
+- **Link repository GitHub:** https://github.com/MinhHoang204/-HN-KS24-CNTT3_AIDD_Hackathon01_De12
 - **Hệ điều hành:** Windows
 - **Phiên bản Java, Node.js:** OpenJDK 17.0.21.1 (Eclipse Temurin), Node.js v24.12.0 (npm 11.6.2)
 
